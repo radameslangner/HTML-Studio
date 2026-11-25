@@ -439,7 +439,7 @@ body {
   .print-page::after {
     content: '';
     position: absolute;
-    inset: var(--canvas-padding);
+    inset: var(--header-height) var(--canvas-padding) var(--canvas-padding);
     border: 1px dashed #cbd5e1;
     pointer-events: none;
     z-index: 20;

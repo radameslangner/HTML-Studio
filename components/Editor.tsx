@@ -1070,32 +1070,60 @@ const Editor: React.FC<EditorProps> = ({
     }
   };
 
-  const handleExportHtml = () => {
-    const html = generatePrintableHtml(pages, { disciplina, assunto, titulo, subtitulo });
-    downloadHtmlFile(`${titulo}.html`, html);
+  const handleExportHtml = async () => {
+    try {
+      const html = await generatePrintableHtml(pages, { disciplina, assunto, titulo, subtitulo });
+      downloadHtmlFile(`${titulo}.html`, html);
+    } catch (error) {
+      console.error('Erro ao exportar HTML:', error);
+      alert('Erro ao exportar HTML. Verifique se as imagens podem ser carregadas e tente novamente.');
+    }
   };
 
   const handleExportPdf = async () => {
-    const html = generatePrintableHtml(pages, { disciplina, assunto, titulo, subtitulo });
-
     try {
+      const html = await generatePrintableHtml(pages, { disciplina, assunto, titulo, subtitulo });
+
       // Importa dinamicamente para evitar erros de SSR no Next.js
       const html2pdf = (await import('html2pdf.js')).default;
 
-      const opt = {
-        margin: 5, // 5mm de margem de segurança
-        filename: `${titulo || 'documento'}.pdf`,
-        image: { type: 'jpeg' as const, quality: 0.98 },
-        html2canvas: {
-          scale: 2,
-          useCORS: true,
-          letterRendering: true, // Ajuda a manter o espaçamento das fontes
-        },
-        // Formato configurado para A5 paisagem, como no CSS
-        jsPDF: { unit: 'mm', format: 'a5', orientation: 'landscape' as const }
-      };
+      const exportDocument = new DOMParser().parseFromString(html, 'text/html');
+      const pdfHost = document.createElement('div');
+      const pdfContent = document.createElement('div');
+      const exportStyles = exportDocument.head.querySelector('style');
 
-      html2pdf().set(opt).from(html).save();
+      pdfHost.style.cssText = 'position: fixed; left: -10000px; top: 0; width: 210mm;';
+      pdfContent.style.width = '210mm';
+      if (exportStyles) pdfContent.appendChild(exportStyles.cloneNode(true));
+      pdfContent.insertAdjacentHTML('beforeend', exportDocument.body.innerHTML);
+      pdfHost.appendChild(pdfContent);
+      document.body.appendChild(pdfHost);
+      try {
+        const captureScale = 2;
+        const captureWidth = Math.ceil(pdfContent.getBoundingClientRect().width);
+        const capturePageHeight = Math.floor(captureWidth * captureScale * Math.SQRT2);
+        const sheetCount = pdfContent.querySelectorAll('.print-sheet').length;
+
+        const opt = {
+          margin: 0,
+          filename: `${titulo || 'documento'}.pdf`,
+          image: { type: 'jpeg' as const, quality: 0.98 },
+          pagebreak: { mode: [] },
+          html2canvas: {
+            scale: captureScale,
+            width: captureWidth,
+            height: capturePageHeight * sheetCount / captureScale,
+            useCORS: true,
+            letterRendering: true, // Ajuda a manter o espaçamento das fontes
+          },
+          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' as const }
+        };
+
+        await Promise.all(Array.from(pdfContent.querySelectorAll('img')).map(image => image.decode()));
+        await html2pdf().set(opt).from(pdfContent).save();
+      } finally {
+        pdfHost.remove();
+      }
     } catch (e) {
       console.error('Erro ao gerar PDF:', e);
       alert('Erro ao gerar PDF. Tente usar a função Imprimir -> Salvar como PDF.');
