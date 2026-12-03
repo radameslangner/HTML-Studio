@@ -1,0 +1,12 @@
+{
+  "disciplina": "informatica",
+  "assunto": "Redes",
+  "titulo": "05 - Protocolos",
+  "subtitulo": "02 - NAT - IPV6 - ICMP",
+  "slug": "informaticaRedes05Protocolos02NatIpv6Icmp",
+  "pages": [
+    "<div class=\"metadata-header\" style=\"display:none;\">informatica|Redes|05 - Protocolos|02 - NAT - IPV6 - ICMP</div><div class=\"canvas-box\" data-id=\"box-17963079354800.18789050960605602\" style=\"position: absolute; left: 20px; top: 30px; width: 95%; height: 90%; z-index: 3;  \"><p><strong><em>NAT</em></strong></p><ul><li><p style=\"line-height: 2;\">Criado como solução para o esgotamento de endereços IPv4; <br>* Ainda com o uso do NAT, os endereços esgotaram;</p></li><li><p style=\"line-height: 2;\">Atuação <span style=\"color: rgb(187, 88, 88);\"><strong><em>subsidiária como recurso de segurança</em></strong></span>;</p></li></ul><p></p><p></p></div>"
+  ],
+  "status": "study",
+  "updatedAt": "2026-12-03T14:25:41.020Z"
+}
