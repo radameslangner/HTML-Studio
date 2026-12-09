@@ -1,0 +1,12 @@
+{
+  "disciplina": "informatica",
+  "assunto": "Redes",
+  "titulo": "00 - Dicionario",
+  "subtitulo": "M - Redes",
+  "slug": "informaticaRedes00DicionarioMRedes",
+  "pages": [
+    "<div class=\"metadata-header\" style=\"display:none;\">informatica|Redes|00 - Dicionario|M - Redes</div><div class=\"canvas-box\" data-id=\"box-17968484159120.5523792138250397\" style=\"position: absolute; left: 20px; top: 30px; width: 95%; height: 90%; z-index: 11;  \"><ul><li><p><strong>MTU (<em>Maximum Transmission Unit</em> ou Unidade Máxima de Transmissão)</strong> é o tamanho máximo, medido em bytes, que um único pacote de dados pode ter para trafegar por uma interface de rede sem precisar ser dividido.</p></li></ul><p></p></div>"
+  ],
+  "status": "study",
+  "updatedAt": "2026-12-09T20:49:28.383Z"
+}
