@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { startTransition, useState, useEffect, useRef } from 'react';
 import ReactDOM from 'react-dom';
 import { Editor } from '@tiptap/react';
 import {
@@ -14,7 +14,6 @@ import {
   ListOrdered,
   CheckSquare,
   Quote,
-  Minus,
   AlignLeft,
   AlignCenter,
   AlignRight,
@@ -77,7 +76,34 @@ interface ToolbarProps {
   titulo?: string;
 }
 
-const ToolbarButton = ({ onClick, isActive, title, children, disabled = false, danger = false, draggable = false, onDragStart }: any) => (
+interface ToolbarButtonProps {
+  onClick?: React.MouseEventHandler<HTMLButtonElement>;
+  isActive?: boolean;
+  title?: string;
+  children: React.ReactNode;
+  disabled?: boolean;
+  danger?: boolean;
+  draggable?: boolean;
+  onDragStart?: React.DragEventHandler<HTMLButtonElement>;
+}
+
+interface PresetColor {
+  name: string;
+  value: string;
+  rgb: string;
+}
+
+const isPresetColorList = (value: unknown): value is PresetColor[] =>
+  Array.isArray(value) && value.length === DEFAULT_COLORS.length && value.every(
+    (color): color is PresetColor =>
+      typeof color === 'object'
+      && color !== null
+      && typeof color.name === 'string'
+      && typeof color.value === 'string'
+      && typeof color.rgb === 'string'
+  );
+
+const ToolbarButton = ({ onClick, isActive, title, children, disabled = false, danger = false, draggable = false, onDragStart }: ToolbarButtonProps) => (
   <button
     onMouseDown={(e) => {
       if (!draggable) {
@@ -139,8 +165,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
   disciplina = '', assunto = '', titulo = '',
 }) => {
   // Estado para armazenar as 5 cores, carregando do localStorage se existirem
-  const [presetColors, setPresetColors] = useState(DEFAULT_COLORS);
-  const [isMounted, setIsMounted] = useState(false);
+  const [presetColors, setPresetColors] = useState<PresetColor[]>(DEFAULT_COLORS);
 
   // Índice da bolinha atualmente selecionada para edição
   const [selectedPresetIndex, setSelectedPresetIndex] = useState<number | null>(0);
@@ -199,7 +224,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
         const pos = state.doc.resolve(from).before(depth);
         const existingStyle: string = node.attrs?.style || '';
         // Clean margin-left and margin-right
-        let cleanedStyle = existingStyle
+        const cleanedStyle = existingStyle
           .replace(/margin-left\s*:[^;]+;?/g, '')
           .replace(/margin-right\s*:[^;]+;?/g, '')
           .trim();
@@ -310,21 +335,20 @@ const Toolbar: React.FC<ToolbarProps> = ({
 
   // Carregar cores do localStorage após a montagem do componente no cliente
   useEffect(() => {
-    setIsMounted(true);
     const saved = localStorage.getItem('html-studio-preset-colors');
     if (saved) {
       try {
-        setPresetColors(JSON.parse(saved));
-      } catch (e) {}
+        const parsed: unknown = JSON.parse(saved);
+        if (isPresetColorList(parsed)) {
+          startTransition(() => setPresetColors(parsed));
+        } else {
+          console.error('Formato inválido para as cores personalizadas salvas.');
+        }
+      } catch (error) {
+        console.error('Não foi possível ler as cores personalizadas salvas:', error);
+      }
     }
   }, []);
-
-  // Salvar alterações de cores no localStorage para persistência
-  useEffect(() => {
-    if (isMounted) {
-      localStorage.setItem('html-studio-preset-colors', JSON.stringify(presetColors));
-    }
-  }, [presetColors, isMounted]);
 
   // Função para mudar a cor do slot ativo quando o picker de cor personalizada for usado
   const handleCustomColorChange = (newHex: string) => {
@@ -336,29 +360,19 @@ const Toolbar: React.FC<ToolbarProps> = ({
     const b = parseInt(newHex.slice(5, 7), 16) || 0;
     const rgbStr = `rgb(${r}, ${g}, ${b})`;
 
-    setPresetColors((prev: any) => {
-      const updated = [...prev];
-      if (selectedPresetIndex !== null && selectedPresetIndex >= 0 && selectedPresetIndex < 5) {
-        updated[selectedPresetIndex] = {
+    if (selectedPresetIndex !== null && selectedPresetIndex >= 0 && selectedPresetIndex < presetColors.length) {
+      const updated = [...presetColors];
+      updated[selectedPresetIndex] = {
           name: `Personalizada ${selectedPresetIndex + 1}`,
           value: newHex,
           rgb: rgbStr,
-        };
-      }
-      return updated;
-    });
+      };
+      setPresetColors(updated);
+      localStorage.setItem('html-studio-preset-colors', JSON.stringify(updated));
+    }
   };
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const readFileAsDataUrl = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as string);
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(file);
-    });
-  };
 
   const openFractionDialog = () => {
     if (!editor) return;
@@ -412,7 +426,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
     const radicandText = rootRadicand.trim();
     if (!radicandText) return;
 
-    (editor.chain().focus() as any).insertRoot({ index: indexText, radicand: radicandText }).run();
+    editor.chain().focus().insertRoot({ index: indexText, radicand: radicandText }).run();
     closeRootDialog();
   };
 
@@ -443,7 +457,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
 
   const applyLineHeight = (height: string) => {
     if (!editor) return;
-    (editor.chain().focus() as any).setLineHeight(height.toString()).run();
+    editor.chain().focus().setLineHeight(height.toString()).run();
     closeLineHeightDialog();
   };
 
@@ -532,13 +546,13 @@ const Toolbar: React.FC<ToolbarProps> = ({
   const increaseFontSize = () => {
     const currentSize = getCurrentFontSize();
     const nextSize = FONT_SIZES.find(s => s > currentSize) || FONT_SIZES[FONT_SIZES.length - 1];
-    (editor?.chain().focus() as any).setFontSize(`${nextSize}px`).run();
+    editor?.chain().focus().setFontSize(`${nextSize}px`).run();
   };
 
   const decreaseFontSize = () => {
     const currentSize = getCurrentFontSize();
     const prevSize = [...FONT_SIZES].reverse().find(s => s < currentSize) || FONT_SIZES[0];
-    (editor?.chain().focus() as any).setFontSize(`${prevSize}px`).run();
+    editor?.chain().focus().setFontSize(`${prevSize}px`).run();
   };
 
   const copyTextFormat = () => {
@@ -600,7 +614,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
           onClick={() => editor?.chain().focus().setParagraph().run()}
           isActive={editor?.isActive('paragraph')}
           title="Texto Normal (Arraste para inserir)"
-          draggable onDragStart={(e: any) => e.dataTransfer.setData('application/x-tiptap-drag-type', 'paragraph')}
+          draggable onDragStart={e => e.dataTransfer.setData('application/x-tiptap-drag-type', 'paragraph')}
         >
           <Pilcrow size={16} />
         </ToolbarButton>
@@ -608,7 +622,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
           onClick={() => editor?.chain().focus().toggleHeading({ level: 1 }).run()}
           isActive={editor?.isActive('heading', { level: 1 })}
           title="Título H1 (Arraste para inserir)"
-          draggable onDragStart={(e: any) => e.dataTransfer.setData('application/x-tiptap-drag-type', 'h1')}
+          draggable onDragStart={e => e.dataTransfer.setData('application/x-tiptap-drag-type', 'h1')}
         >
           <Heading1 size={16} />
         </ToolbarButton>
@@ -616,7 +630,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
           onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
           isActive={editor?.isActive('heading', { level: 2 })}
           title="Subtítulo H2 (Arraste para inserir)"
-          draggable onDragStart={(e: any) => e.dataTransfer.setData('application/x-tiptap-drag-type', 'h2')}
+          draggable onDragStart={e => e.dataTransfer.setData('application/x-tiptap-drag-type', 'h2')}
         >
           <Heading2 size={16} />
         </ToolbarButton>
@@ -624,7 +638,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
           onClick={() => editor?.chain().focus().toggleHeading({ level: 3 }).run()}
           isActive={editor?.isActive('heading', { level: 3 })}
           title="Tópico H3 (Arraste para inserir)"
-          draggable onDragStart={(e: any) => e.dataTransfer.setData('application/x-tiptap-drag-type', 'h3')}
+          draggable onDragStart={e => e.dataTransfer.setData('application/x-tiptap-drag-type', 'h3')}
         >
           <Heading3 size={16} />
         </ToolbarButton>
@@ -635,7 +649,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
         <input
           type="color"
           disabled={!editor}
-          onInput={(event: any) => handleCustomColorChange(event.target.value)}
+          onInput={event => handleCustomColorChange(event.currentTarget.value)}
           value={editor?.getAttributes('textStyle').color || '#000000'}
           className={`w-8 h-8 p-1 rounded-lg border border-slate-200 cursor-pointer bg-white transition-all hover:scale-105 active:scale-95 ${!editor ? 'opacity-20 cursor-not-allowed' : ''}`}
           title="Personalizar cor do slot selecionado"
@@ -644,7 +658,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
 
         {/* 5 Cores Padrão Pré-definidas */}
         <div className="flex items-center gap-1 bg-slate-50 p-1 rounded-lg border border-slate-100 animate-fade-in">
-          {presetColors.map((color: any, index: number) => {
+          {presetColors.map((color, index) => {
             const isActive = editor?.getAttributes('textStyle').color === color.value;
             const isSelectedSlot = selectedPresetIndex === index;
             return (
@@ -726,9 +740,9 @@ const Toolbar: React.FC<ToolbarProps> = ({
           editor.commands.unsetAllMarks();
 
           // Muitas vezes unsetAllMarks não limpa textStyle completamente. Limpamos explicitamente:
-          try { editor.commands.unsetColor(); } catch(e) {}
-          try { (editor.commands as any).unsetFontSize(); } catch(e) {}
-          try { editor.commands.unsetFontFamily(); } catch(e) {}
+          editor.commands.unsetColor();
+          editor.commands.unsetFontSize();
+          editor.commands.unsetFontFamily();
 
           if (editor.can().unsetTextAlign()) {
             editor.commands.unsetTextAlign();
@@ -737,13 +751,10 @@ const Toolbar: React.FC<ToolbarProps> = ({
           // Se o texto colado for um Cabeçalho (H1-H3), Citação ou Bloco de Código,
           // ele é um 'Node' e não uma 'Mark', então precisamos forçar a conversão para Parágrafo.
           // setParagraph converte o bloco atual sem destruir tabelas ou o Canvas.
-          try { editor.commands.setParagraph(); } catch(e) {}
+          editor.commands.setParagraph();
 
-          // Limpa altura de linha diretamente nos atributos dos nós suportados
-          try {
-            editor.commands.updateAttributes('paragraph', { lineHeight: null });
-            editor.commands.updateAttributes('heading', { lineHeight: null });
-          } catch(e) {}
+          editor.commands.updateAttributes('paragraph', { lineHeight: null });
+          editor.commands.updateAttributes('heading', { lineHeight: null });
 
           editor.commands.focus();
         }} title="Limpar Formatação (Cores, Fontes, etc)">
@@ -907,7 +918,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
           onClick={() => editor?.chain().focus().toggleBulletList().run()}
           isActive={editor?.isActive('bulletList')}
           title="Lista Simples (Arraste para inserir)"
-          draggable onDragStart={(e: any) => e.dataTransfer.setData('application/x-tiptap-drag-type', 'bulletList')}
+          draggable onDragStart={e => e.dataTransfer.setData('application/x-tiptap-drag-type', 'bulletList')}
         >
           <List size={16} />
         </ToolbarButton>
@@ -915,7 +926,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
           onClick={() => editor?.chain().focus().toggleOrderedList().run()}
           isActive={editor?.isActive('orderedList')}
           title="Lista Numerada (Arraste para inserir)"
-          draggable onDragStart={(e: any) => e.dataTransfer.setData('application/x-tiptap-drag-type', 'orderedList')}
+          draggable onDragStart={e => e.dataTransfer.setData('application/x-tiptap-drag-type', 'orderedList')}
         >
           <ListOrdered size={16} />
         </ToolbarButton>
@@ -923,7 +934,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
           onClick={() => editor?.chain().focus().toggleTaskList().run()}
           isActive={editor?.isActive('taskList')}
           title="Checklist (Arraste para inserir)"
-          draggable onDragStart={(e: any) => e.dataTransfer.setData('application/x-tiptap-drag-type', 'taskList')}
+          draggable onDragStart={e => e.dataTransfer.setData('application/x-tiptap-drag-type', 'taskList')}
         >
           <CheckSquare size={16} />
         </ToolbarButton>
@@ -931,7 +942,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
           onClick={() => editor?.chain().focus().toggleBlockquote().run()}
           isActive={editor?.isActive('blockquote')}
           title="Citação (Arraste para inserir)"
-          draggable onDragStart={(e: any) => e.dataTransfer.setData('application/x-tiptap-drag-type', 'blockquote')}
+          draggable onDragStart={e => e.dataTransfer.setData('application/x-tiptap-drag-type', 'blockquote')}
         >
           <Quote size={16} />
         </ToolbarButton>
@@ -964,7 +975,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
           onClick={() => editor?.chain().focus().toggleCodeBlock().run()}
           isActive={editor?.isActive('codeBlock')}
           title="Código (Arraste para inserir)"
-          draggable onDragStart={(e: any) => e.dataTransfer.setData('application/x-tiptap-drag-type', 'codeBlock')}
+          draggable onDragStart={e => e.dataTransfer.setData('application/x-tiptap-drag-type', 'codeBlock')}
         >
           <Terminal size={16} />
         </ToolbarButton>
@@ -979,7 +990,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
             onClick={openTablePicker}
             isActive={showTablePicker}
             title="Inserir Tabela — escolha as dimensões"
-            draggable onDragStart={(e: any) => e.dataTransfer.setData('application/x-tiptap-drag-type', 'table')}
+            draggable onDragStart={e => e.dataTransfer.setData('application/x-tiptap-drag-type', 'table')}
           >
             <TableIcon size={16} />
           </ToolbarButton>
@@ -1027,7 +1038,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
         </ToolbarButton>
         <input
           type="color"
-          onInput={(event: any) => onPenColorChange(event.target.value)}
+          onInput={event => onPenColorChange(event.currentTarget.value)}
           value={penColor}
           className={`w-8 h-8 p-1 rounded-lg border border-slate-200 cursor-pointer bg-white ${(activeTool !== 'pen' && activeTool !== 'arrow') ? 'opacity-40 grayscale pointer-events-none' : ''}`}
           title="Cor da Caneta / Seta"

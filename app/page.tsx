@@ -1,11 +1,23 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useRef } from 'react';
 import Editor from '../components/Editor';
 import Sidebar from '../components/Sidebar';
 import PrintLayout from '../components/PrintLayout';
+import { DocumentStatus, SavedDocumentSummary } from '../lib/documentTypes';
 
 const INITIAL_CONTENT = ``;
+
+interface LoadedDocument {
+  pages?: string[];
+  titulo?: string;
+  title?: string;
+  disciplina: string;
+  assunto: string;
+  subtitulo?: string;
+  slug?: string;
+  status?: DocumentStatus;
+}
 
 export default function Home() {
   const [pages, setPages] = useState<string[]>([INITIAL_CONTENT]);
@@ -14,53 +26,51 @@ export default function Home() {
   const [disciplina, setDisciplina] = useState('Disciplina');
   const [assunto, setAssunto] = useState('Assunto');
   const [subtitulo, setSubtitulo] = useState('Subtítulo');
-  const [status, setStatus] = useState<'study' | 'reviewed' | 'important'>('study');
+  const [status, setStatus] = useState<DocumentStatus>('study');
   const [slug, setSlug] = useState<string | undefined>(undefined);
-  const [savedItems, setSavedItems] = useState<any[]>([]);
+  const [savedItems, setSavedItems] = useState<SavedDocumentSummary[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const [availableDisciplines, setAvailableDisciplines] = useState<string[]>([]);
   
   // Autosave status state and reference to track last saved state content
   const [autosaveStatus, setAutosaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error' | 'disabled'>('disabled');
   const lastSavedStateRef = useRef<string>('');
 
-  // Full Reactive Path - Derived from the 4 states
-  const fullPath = `Conteudo / ${disciplina} / ${assunto} / ${titulo} / ${subtitulo}.json`;
-
-  // Fetch list and folder structure on mount
-  useEffect(() => {
-    fetchList();
-    fetchFolders();
-  }, []);
-
-  const fetchFolders = async () => {
-    try {
-      const res = await fetch('/api/folders');
-      const data = await res.json();
-      const disciplines = Object.keys(data.folders);
-      setAvailableDisciplines(disciplines);
-
-      // Removemos o bloco que forçava a primeira disciplina e o primeiro assunto
-      // para evitar que o sistema preencha automaticamente com "Informática"
-
-    } catch (error) {
-      console.error('Error fetching folders:', error);
-    }
-  };
-
-  const fetchList = async () => {
+  const fetchList = useCallback(async () => {
     try {
       const res = await fetch('/api/list');
-      const data = await res.json();
+      const data: { contents?: SavedDocumentSummary[] } = await res.json();
       if (data.contents) {
         setSavedItems(data.contents);
       }
     } catch (error) {
       console.error('Error fetching list:', error);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadInitialData = async () => {
+      try {
+        const listResponse = await fetch('/api/list');
+        const listData: { contents?: SavedDocumentSummary[] } = await listResponse.json();
+
+        if (!isMounted) return;
+        if (listData.contents) {
+          setSavedItems(listData.contents);
+        }
+      } catch (error) {
+        console.error('Initial data load error:', error);
+      }
+    };
+
+    void loadInitialData();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   const handleSave = async () => {
     const userDisciplina = disciplina || prompt('Disciplina:', 'Disciplina');
@@ -113,21 +123,21 @@ export default function Home() {
         setTimeout(() => setSaveSuccess(false), 2000);
       }
     } catch (error) {
-      console.error('Save error');
+      console.error('Save error:', error);
     } finally {
       setIsSaving(false);
     }
   };
 
-  const handleLoad = async (item: any) => {
+  const handleLoad = async (item: SavedDocumentSummary) => {
     setIsLoading(true);
     try {
       const res = await fetch(`/api/content/${item.path}`);
-      const data = await res.json();
+      const data: LoadedDocument = await res.json();
       if (data.pages) {
         setPages(data.pages);
         setCurrentPage(0);
-        setTitulo(data.titulo || data.title);
+        setTitulo(data.titulo || data.title || '');
         setDisciplina(data.disciplina);
         setAssunto(data.assunto);
         setSubtitulo(data.subtitulo || '');
@@ -207,7 +217,6 @@ export default function Home() {
         
         // Atualiza a barra lateral e as pastas na interface
         await fetchList();
-        await fetchFolders();
       } else {
         alert('Erro ao criar arquivo: ' + (data.error || 'Erro desconhecido'));
       }
@@ -220,9 +229,11 @@ export default function Home() {
   };
 
   const handleAddPage = () => {
-    const newPages = [...pages, INITIAL_CONTENT];
+    const insertIndex = Math.min(currentPage + 1, pages.length);
+    const newPages = [...pages];
+    newPages.splice(insertIndex, 0, INITIAL_CONTENT);
     setPages(newPages);
-    setCurrentPage(newPages.length - 1);
+    setCurrentPage(insertIndex);
   };
 
   const handleUpdatePage = (index: number, html: string) => {
@@ -268,7 +279,7 @@ export default function Home() {
   };
 
   const handleRename = async (
-    item: any,
+    item: SavedDocumentSummary,
     newMeta: { disciplina: string; assunto: string; titulo: string; subtitulo: string }
   ) => {
     const res = await fetch('/api/rename', {
@@ -307,10 +318,9 @@ export default function Home() {
     }
 
     await fetchList();
-    await fetchFolders();
   };
 
-  const handleDelete = async (item: any) => {
+  const handleDelete = async (item: SavedDocumentSummary) => {
     try {
       const res = await fetch('/api/delete', {
         method: 'POST',
@@ -345,21 +355,15 @@ export default function Home() {
       }
 
       await fetchList();
-      await fetchFolders();
     } catch (error) {
       console.error('Delete error:', error);
       alert('Erro ao excluir o documento.');
     }
   };
 
-  const changeStatus = (newStatus: any) => {
-    setStatus(newStatus);
-  };
-
   // Autosave effect with debounce and abort controller
   useEffect(() => {
     if (!slug) {
-      setAutosaveStatus('disabled');
       return;
     }
 
@@ -405,8 +409,8 @@ export default function Home() {
         } else {
           if (!controller.signal.aborted) setAutosaveStatus('error');
         }
-      } catch (error: any) {
-        if (error.name === 'AbortError') return;
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') return;
         console.error('Autosave error:', error);
         setAutosaveStatus('error');
       }
@@ -416,7 +420,7 @@ export default function Home() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [pages, status, titulo, disciplina, assunto, subtitulo, slug]);
+  }, [pages, status, titulo, disciplina, assunto, subtitulo, slug, fetchList]);
 
   return (
     <main className="flex min-h-screen bg-[#f8fafc] font-inter print:block print:min-h-0 print:bg-white">
@@ -462,10 +466,6 @@ export default function Home() {
             isSaving={isSaving}
             saveSuccess={saveSuccess}
             autosaveStatus={autosaveStatus}
-            status={status}
-            onStatusChange={changeStatus}
-            initialContent={INITIAL_CONTENT}
-            availableDisciplines={availableDisciplines}
           />
         </div>
 

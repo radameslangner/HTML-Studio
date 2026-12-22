@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import { DocumentMetadata, SavedDocumentSummary } from '../lib/documentTypes';
 import {
   FileText,
   Plus,
@@ -16,25 +17,29 @@ import {
 } from 'lucide-react';
 
 interface SidebarProps {
-  items: any[];
-  onSelectItem: (item: any) => void;
+  items: SavedDocumentSummary[];
+  onSelectItem: (item: SavedDocumentSummary) => void;
   onNew: () => void;
   onRefresh: () => void;
   currentSlug?: string;
-  onRename: (item: any, newMeta: { disciplina: string; assunto: string; titulo: string; subtitulo: string }) => Promise<void>;
-  onDelete: (item: any) => Promise<void>;
+  onRename: (item: SavedDocumentSummary, newMeta: DocumentMetadata) => Promise<void>;
+  onDelete: (item: SavedDocumentSummary) => Promise<void>;
 }
 
-interface RenameState {
+type RenameField = keyof DocumentMetadata;
+
+type RenameState = DocumentMetadata & {
   slug: string;
-  disciplina: string;
-  assunto: string;
-  titulo: string;
-  subtitulo: string;
-}
+};
+
+type FileTreeNode =
+  | { type: 'folder'; children: FileTree }
+  | { type: 'file'; item: SavedDocumentSummary };
+
+type FileTree = Record<string, FileTreeNode>;
 
 interface RenderTreeProps {
-  tree: any;
+  tree: FileTree;
   path?: string;
   level?: number;
   expanded: Record<string, boolean>;
@@ -43,11 +48,11 @@ interface RenderTreeProps {
   renaming: RenameState | null;
   setRenaming: React.Dispatch<React.SetStateAction<RenameState | null>>;
   isSavingRename: boolean;
-  confirmRename: (item: any) => Promise<void>;
+  confirmRename: (item: SavedDocumentSummary) => Promise<void>;
   cancelRename: () => void;
-  onSelectItem: (item: any) => void;
-  startRename: (e: React.MouseEvent, item: any) => void;
-  onDelete: (item: any) => Promise<void>;
+  onSelectItem: (item: SavedDocumentSummary) => void;
+  startRename: (e: React.MouseEvent, item: SavedDocumentSummary) => void;
+  onDelete: (item: SavedDocumentSummary) => Promise<void>;
 }
 
 const RenderTree: React.FC<RenderTreeProps> = ({
@@ -66,14 +71,14 @@ const RenderTree: React.FC<RenderTreeProps> = ({
   startRename,
   onDelete,
 }) => {
-  const entries = Object.entries(tree).sort(([aName, a]: any, [bName, b]: any) => {
+  const entries = Object.entries(tree).sort(([aName, a], [bName, b]) => {
     if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
     return aName.localeCompare(bName);
   });
 
   return (
     <div className={level > 0 ? "ml-3 pl-2 border-l border-slate-100 space-y-0.5" : "space-y-0.5"}>
-      {entries.map(([name, node]: [string, any]) => {
+      {entries.map(([name, node]) => {
         const currentPath = path ? `${path}/${name}` : name;
         const isExpanded = expanded[currentPath];
 
@@ -126,17 +131,17 @@ const RenderTree: React.FC<RenderTreeProps> = ({
             {isRenamingItem ? (
               <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 space-y-2 shadow-sm">
                 <p className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-1">Renomear</p>
-                {[
+                {([
                   { label: 'Disciplina', key: 'disciplina' },
                   { label: 'Assunto', key: 'assunto' },
                   { label: 'Título', key: 'titulo' },
                   { label: 'Subtítulo', key: 'subtitulo' },
-                ].map(({ label, key }) => (
+                ] satisfies { label: string; key: RenameField }[]).map(({ label, key }) => (
                   <div key={key}>
                     <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest">{label}</label>
                     <input
                       className="w-full mt-0.5 px-2 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400/30 focus:border-blue-400 transition-all"
-                      value={(renaming as any)[key]}
+                      value={renaming[key]}
                       onChange={e => setRenaming(prev => prev ? { ...prev, [key]: e.target.value } : prev)}
                       onKeyDown={e => {
                         if (e.key === 'Enter') confirmRename(item);
@@ -261,7 +266,7 @@ const Sidebar: React.FC<SidebarProps> = ({ items, onSelectItem, onNew, onRefresh
     setExpanded(prev => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const startRename = (e: React.MouseEvent, item: any) => {
+  const startRename = (e: React.MouseEvent, item: SavedDocumentSummary) => {
     e.stopPropagation();
     setRenaming({
       slug: item.slug,
@@ -274,7 +279,7 @@ const Sidebar: React.FC<SidebarProps> = ({ items, onSelectItem, onNew, onRefresh
 
   const cancelRename = () => setRenaming(null);
 
-  const confirmRename = async (item: any) => {
+  const confirmRename = async (item: SavedDocumentSummary) => {
     if (!renaming) return;
     setIsSavingRename(true);
     try {
@@ -292,7 +297,7 @@ const Sidebar: React.FC<SidebarProps> = ({ items, onSelectItem, onNew, onRefresh
 
   // Build recursive tree structure from paths
   const fileTree = useMemo(() => {
-    const root: any = {};
+    const root: FileTree = {};
 
     const filteredItems = items.filter(item =>
       item.titulo?.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -301,7 +306,7 @@ const Sidebar: React.FC<SidebarProps> = ({ items, onSelectItem, onNew, onRefresh
 
     filteredItems.forEach(item => {
       const parts = item.path.split('/');
-      let current = root;
+      let current: FileTree = root;
 
       parts.forEach((part: string, index: number) => {
         const isFile = index === parts.length - 1;
@@ -312,7 +317,10 @@ const Sidebar: React.FC<SidebarProps> = ({ items, onSelectItem, onNew, onRefresh
           if (!current[part]) {
             current[part] = { type: 'folder', children: {} };
           }
-          current = current[part].children;
+          const node = current[part];
+          if (node.type === 'folder') {
+            current = node.children;
+          }
         }
       });
     });

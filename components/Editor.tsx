@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { useEditor, EditorContent } from '@tiptap/react';
+import { useEditor, EditorContent, Editor as TiptapEditor } from '@tiptap/react';
 import { StarterKit } from '@tiptap/starter-kit';
 import { Underline } from '@tiptap/extension-underline';
 import { Color } from '@tiptap/extension-color';
@@ -27,9 +27,10 @@ import { Fraction } from '../lib/FractionNode';
 import { Root } from '../lib/RootNode';
 import { MarkdownPaste } from '../lib/MarkdownPasteExtension';
 import { Rnd } from 'react-rnd';
-import { Plus, Trash2, Layers, ChevronUp, ChevronDown, Square, Copy, Clipboard, ArrowUpRight } from 'lucide-react';
+import { Plus, Trash2, Layers, ChevronUp, ChevronDown, Square, Copy, Clipboard } from 'lucide-react';
 import Toolbar from './Toolbar';
 import { generatePrintableHtml, downloadHtmlFile } from '../lib/HtmlGenerator';
+import { DocumentMetadata } from '../lib/documentTypes';
 
 // --- Interfaces ---
 
@@ -64,6 +65,24 @@ interface CanvasBox {
   borderRadius?: number;
 }
 
+declare global {
+  interface Window {
+    __localBoxClipboard?: CanvasBox;
+  }
+}
+
+const isCanvasBox = (value: unknown): value is CanvasBox => {
+  if (typeof value !== 'object' || value === null) return false;
+  const box = value as Partial<CanvasBox>;
+  return typeof box.id === 'string'
+    && typeof box.x === 'number'
+    && typeof box.y === 'number'
+    && (typeof box.width === 'number' || typeof box.width === 'string')
+    && (typeof box.height === 'number' || typeof box.height === 'string')
+    && typeof box.zIndex === 'number'
+    && typeof box.content === 'string';
+};
+
 // --- Utils ---
 
 const parseHtmlToPaths = (html: string): DrawingPath[] => {
@@ -83,26 +102,6 @@ const parseHtmlToPaths = (html: string): DrawingPath[] => {
       return { x, y };
     }).filter(p => !isNaN(p.x) && !isNaN(p.y));
     return { points, color, width };
-  });
-};
-
-const parseHtmlToArrows = (html: string): CanvasArrow[] => {
-  if (!html) return [];
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(html, 'text/html');
-  const arrowEls = doc.querySelectorAll('.canvas-arrow');
-  return Array.from(arrowEls).map(el => {
-    const svgEl = el as SVGElement;
-    return {
-      id: svgEl.getAttribute('data-id') || 'arrow-' + Date.now() + Math.random(),
-      startX: parseInt(svgEl.getAttribute('data-start-x') || '0') || 0,
-      startY: parseInt(svgEl.getAttribute('data-start-y') || '0') || 0,
-      endX: parseInt(svgEl.getAttribute('data-end-x') || '0') || 0,
-      endY: parseInt(svgEl.getAttribute('data-end-y') || '0') || 0,
-      color: svgEl.getAttribute('data-color') || '#3b82f6',
-      width: parseInt(svgEl.getAttribute('data-width') || '3') || 3,
-      zIndex: parseInt(svgEl.style.zIndex) || 1,
-    };
   });
 };
 
@@ -149,27 +148,14 @@ const parseHtmlToBoxes = (html: string): CanvasBox[] => {
   });
 };
 
-const serializeBoxesToHtml = (...args: any[]): string => {
-  let boxes: CanvasBox[];
-  let paths: DrawingPath[];
-  let metadataStr: string;
-  let arrows: CanvasArrow[] = [];
+interface SerializedCanvasContent {
+  boxes: CanvasBox[];
+  paths: DrawingPath[];
+  metadataStr: string;
+  arrows?: CanvasArrow[];
+}
 
-  if (args.length === 1 && typeof args[0] === 'object' && !Array.isArray(args[0])) {
-    const payload = args[0] as { boxes: CanvasBox[]; paths: DrawingPath[]; metadataStr: string; arrows?: CanvasArrow[] };
-    boxes = payload.boxes;
-    paths = payload.paths;
-    metadataStr = payload.metadataStr;
-    arrows = Array.isArray(payload.arrows) ? payload.arrows : [];
-  } else {
-    boxes = args[0] || [];
-    paths = args[1] || [];
-    metadataStr = args[2] || '';
-    arrows = Array.isArray(args[3]) ? args[3] : [];
-  }
-
-  const safeArrows = Array.isArray(arrows) ? arrows : [];
-  arrows = safeArrows;
+const serializeBoxesToHtml = ({ boxes, paths, metadataStr, arrows = [] }: SerializedCanvasContent): string => {
   const boxesHtml = boxes.map(box => {
     const hasBorder = box.borderWidth && box.borderWidth > 0 && box.borderStyle && box.borderStyle !== 'none';
     const borderInlineStyle = hasBorder ? `border: ${box.borderWidth}px ${box.borderStyle} ${box.borderColor || '#000000'};` : '';
@@ -197,13 +183,8 @@ const serializeBoxesToHtml = (...args: any[]): string => {
     const y2 = arrow.endY - y;
 
     return `<svg class="canvas-arrow" data-id="${arrow.id}" data-start-x="${arrow.startX}" data-start-y="${arrow.startY}" data-end-x="${arrow.endX}" data-end-y="${arrow.endY}" data-color="${arrow.color}" data-width="${arrow.width}" style="position: absolute; left: ${x}px; top: ${y}px; width: ${w}px; height: ${h}px; z-index: ${arrow.zIndex}; pointer-events: none; overflow: visible;">` +
-      `<defs>` +
-      `<marker id="arrowhead-${arrow.id}" markerWidth="10" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="strokeWidth">` +
-      `<polygon points="0 0, 10 3.5, 0 7" fill="${arrow.color}" />` +
-      `</marker>` +
-      `</defs>` +
-      `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${x2 === x1 && y2 === y1 ? y2 + 0.1 : y2}" stroke="${arrow.color}" stroke-width="${arrow.width}" marker-end="url(#arrowhead-${arrow.id})" />` +
-      `</svg>`;
+      `<defs><marker id="arrowhead-${arrow.id}" markerWidth="10" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="strokeWidth"><polygon points="0 0, 10 3.5, 0 7" fill="${arrow.color}" /></marker></defs>` +
+      `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${x2 === x1 && y2 === y1 ? y2 + 0.1 : y2}" stroke="${arrow.color}" stroke-width="${arrow.width}" marker-end="url(#arrowhead-${arrow.id})" /></svg>`;
   }).join('');
 
   const svgHtml = paths.length > 0 ? `<svg class="drawing-layer" style="position: absolute; inset: 0; pointer-events: none; width: 100%; height: 100%; z-index: 5;">${pathsHtml}</svg>` : '';
@@ -284,7 +265,7 @@ const BorderPanel = ({ box, onUpdate, onClose }: { box: CanvasBox; onUpdate: (pr
           <input
             type="color"
             value={color}
-            onInput={(e: any) => { setColor(e.target.value); apply(e.target.value, width, style, radius); }}
+            onInput={(e: React.FormEvent<HTMLInputElement>) => { setColor(e.currentTarget.value); apply(e.currentTarget.value, width, style, radius); }}
             className="w-9 h-9 rounded-lg border border-slate-200 cursor-pointer p-0.5 bg-white"
           />
         </div>
@@ -359,12 +340,12 @@ const normalizeHtmlForComparison = (html: string): string => {
 };
 
 class CustomTableView extends TableView {
-  constructor(node: any, cellMinWidth: number) {
+  constructor(node: ConstructorParameters<typeof TableView>[0], cellMinWidth: number) {
     super(node, cellMinWidth);
     this.applyCustomStyle();
   }
 
-  update(node: any) {
+  update(node: Parameters<TableView['update']>[0]) {
     const result = super.update(node);
     this.applyCustomStyle();
     return result;
@@ -467,7 +448,15 @@ const MINI_EDITOR_EXTENSIONS = [
   TaskList, TaskItem, Subscript, Superscript, Strike, CodeBlock, FontSize, LineHeight, Fraction, Root, MarkdownPaste
 ];
 
-const MiniEditor = ({ box, updateBox, onFocus }: { box: CanvasBox, updateBox: any, onFocus: any }) => {
+const MiniEditor = ({
+  box,
+  updateBox,
+  onFocus,
+}: {
+  box: CanvasBox;
+  updateBox: (id: string, props: Partial<CanvasBox>) => void;
+  onFocus: (editor: TiptapEditor) => void;
+}) => {
   const lastEmittedContentRef = useRef(box.content);
 
   const editor = useEditor({
@@ -525,7 +514,7 @@ const BoxWithBorder = ({ box, activeTool, showGrid, updateBox, bringToFront, del
   updateBox: (id: string, props: Partial<CanvasBox>) => void;
   bringToFront: (id: string) => void;
   deleteBox: (id: string) => void;
-  onFocus: any;
+  onFocus: (editor: TiptapEditor) => void;
   onCopy: (box: CanvasBox) => void;
 }) => {
   const [showBorderPanel, setShowBorderPanel] = useState(false);
@@ -610,6 +599,32 @@ const BoxWithBorder = ({ box, activeTool, showGrid, updateBox, bringToFront, del
   );
 };
 
+interface PaperProps {
+  index: number;
+  content: string;
+  onUpdate: (index: number, html: string) => void;
+  onFocus: (editor: TiptapEditor) => void;
+  onDeselect: () => void;
+  isPenActive: boolean;
+  penColor: string;
+  disciplina: string;
+  assunto: string;
+  titulo: string;
+  subtitulo: string;
+  onRemove: () => void;
+  onMove: (direction: 'up' | 'down') => void;
+  isFirst: boolean;
+  isLast: boolean;
+  showGrid: boolean;
+  onCopyBox: (box: CanvasBox) => void;
+  onPasteBox: () => void;
+  hasClipboard: boolean;
+  activeTool: 'select' | 'pen' | 'arrow';
+  isActive: boolean;
+  onMouseEnter: () => void;
+  onPageClick: () => void;
+}
+
 const Paper = ({
   index,
   content,
@@ -632,8 +647,9 @@ const Paper = ({
   hasClipboard,
   activeTool,
   isActive,
+  onMouseEnter,
   onPageClick,
-}: any) => {
+}: PaperProps) => {
   const [boxes, setBoxes] = useState<CanvasBox[]>([]);
   const [paths, setPaths] = useState<DrawingPath[]>([]);
   const [currentPath, setCurrentPath] = useState<DrawingPath | null>(null);
@@ -691,10 +707,6 @@ const Paper = ({
     const dragType = e.dataTransfer.getData('application/x-tiptap-drag-type');
     if (!dragType) return;
 
-    const paperRect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - paperRect.left;
-    const y = e.clientY - paperRect.top;
-
     let initContent = '<p></p>';
     if (dragType === 'h1') initContent = '<h1>Título 1</h1>';
     else if (dragType === 'h2') initContent = '<h2>Título 2</h2>';
@@ -746,7 +758,7 @@ const Paper = ({
 
 
   return (
-    <div className="relative group/page" onClick={onPageClick}>
+    <div className="relative group/page" onClick={onPageClick} onMouseEnter={onMouseEnter}>
       {/* Botões de Ações na Lateral Esquerda */}
       <div className="absolute -left-12 top-0 opacity-0 group-hover/page:opacity-100 transition-opacity no-print flex flex-col gap-2 z-[60]">
         {/* Mover para Cima */}
@@ -907,24 +919,20 @@ interface EditorProps {
   assunto: string;
   titulo: string;
   subtitulo: string;
-  onMetadataChange: (metadata: any) => void;
+  onMetadataChange: (metadata: Partial<DocumentMetadata>) => void;
   isSaving: boolean;
   saveSuccess: boolean;
   autosaveStatus: 'idle' | 'saving' | 'saved' | 'error' | 'disabled';
-  status: any;
-  onStatusChange: (status: any) => void;
-  initialContent: string;
-  availableDisciplines: string[];
 }
 
 const Editor: React.FC<EditorProps> = ({
   pages, currentPage, onPageChange, onAddPage, onRemovePage, onUpdatePage, onMovePage, onSave, onPrint,
-  disciplina, assunto, titulo, subtitulo, onMetadataChange, isSaving, saveSuccess, autosaveStatus, status, onStatusChange, initialContent, availableDisciplines
+  disciplina, assunto, titulo, subtitulo, onMetadataChange, isSaving, saveSuccess, autosaveStatus
 }) => {
   const [isPenActive, setIsPenActive] = useState(false);
   const [activeTool, setActiveTool] = useState<'select' | 'pen' | 'arrow'>('select');
   const [penColor, setPenColor] = useState('#3b82f6');
-  const [activeEditor, setActiveEditor] = useState<any>(null);
+  const [activeEditor, setActiveEditor] = useState<TiptapEditor | null>(null);
   const [showGrid, setShowGrid] = useState(false);
   const [hasLocalClipboard, setHasLocalClipboard] = useState(false);
   const [pasteTarget, setPasteTarget] = useState<number | null>(null);
@@ -959,14 +967,14 @@ const Editor: React.FC<EditorProps> = ({
       }).catch(err => {
         console.error('Falha ao usar Clipboard API:', err);
         setHasLocalClipboard(true);
-        (window as any).__localBoxClipboard = box;
+        window.__localBoxClipboard = box;
         showToast('Bloco copiado (interno)! Cole com Ctrl+V');
       });
     } catch (err) {
       console.error('Erro ao instanciar ClipboardItem:', err);
       // Fallback para navegadores sem suporte ou bloqueios
       setHasLocalClipboard(true);
-      (window as any).__localBoxClipboard = box;
+      window.__localBoxClipboard = box;
       showToast('Bloco copiado (interno)! Cole com Ctrl+V');
     }
   };
@@ -995,16 +1003,18 @@ const Editor: React.FC<EditorProps> = ({
           const html = await blob.text();
           const match = html.match(/<!-- HTML-STUDIO-BOX:\s*(\{.*?\})\s*-->/);
           if (match) {
-            const boxData = JSON.parse(match[1]);
-            insertBox(pageIndex, boxData);
-            return;
+            const boxData: unknown = JSON.parse(match[1]);
+            if (isCanvasBox(boxData)) {
+              insertBox(pageIndex, boxData);
+              return;
+            }
           }
         }
       }
-    } catch (err) {
+    } catch {
       // Fallback para clipboard interno se houver erro ao acessar área de transferência do SO
-      const fallbackBox = (window as any).__localBoxClipboard;
-      if (fallbackBox) {
+      const fallbackBox = window.__localBoxClipboard;
+      if (fallbackBox && isCanvasBox(fallbackBox)) {
         insertBox(pageIndex, fallbackBox);
         return;
       }
@@ -1031,9 +1041,13 @@ const Editor: React.FC<EditorProps> = ({
         if (match) {
           e.preventDefault();
           try {
-            const boxData = JSON.parse(match[1]);
+            const boxData: unknown = JSON.parse(match[1]);
             const target = pasteTarget !== null ? pasteTarget : currentPage;
-            insertBox(target, boxData);
+            if (isCanvasBox(boxData)) {
+              insertBox(target, boxData);
+            } else {
+              showToast('O bloco copiado possui formato inválido.');
+            }
           } catch (err) {
             console.error('Erro ao parsear bloco do HTML colado:', err);
           }

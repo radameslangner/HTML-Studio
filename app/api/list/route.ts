@@ -1,6 +1,18 @@
 import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
+import { DocumentStatus, SavedDocumentSummary } from '../../../lib/documentTypes';
+
+interface StoredDocument {
+  slug?: string;
+  titulo?: string;
+  title?: string;
+  subtitulo?: string;
+  disciplina?: string;
+  assunto?: string;
+  status?: DocumentStatus;
+  pages?: unknown[];
+}
 
 export async function GET() {
   try {
@@ -10,7 +22,7 @@ export async function GET() {
       return NextResponse.json({ contents: [] });
     }
 
-    const results: any[] = [];
+    const results: SavedDocumentSummary[] = [];
 
     // Recursive crawler for .json files
     const crawl = (currentPath: string) => {
@@ -23,9 +35,10 @@ export async function GET() {
           crawl(fullPath);
         } else if (entry.name.endsWith('.json')) {
           try {
-            const data = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+            const data = JSON.parse(fs.readFileSync(fullPath, 'utf8')) as StoredDocument;
+            const relativePath = path.relative(baseDir, fullPath).replace(/\\/g, '/');
             results.push({
-              slug: data.slug,
+              slug: data.slug || path.basename(fullPath, '.json'),
               titulo: data.titulo || data.title,
               subtitulo: data.subtitulo,
 
@@ -34,9 +47,9 @@ export async function GET() {
               status: data.status,
               pageCount: data.pages?.length || 0,
               // Path relative to Conteudo
-              path: path.relative(baseDir, fullPath).replace(/\\/g, '/')
+              path: relativePath
             });
-          } catch (e) {
+          } catch {
             console.error('Error reading json at', fullPath);
           }
         }

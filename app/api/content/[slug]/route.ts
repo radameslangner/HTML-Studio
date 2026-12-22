@@ -22,7 +22,7 @@ export async function GET(
       try {
         const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
         title = metadata.title || slug;
-      } catch (e) {
+      } catch {
         // ignore
       }
     }
