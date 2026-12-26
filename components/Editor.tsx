@@ -27,7 +27,7 @@ import { Fraction } from '../lib/FractionNode';
 import { Root } from '../lib/RootNode';
 import { MarkdownPaste } from '../lib/MarkdownPasteExtension';
 import { Rnd } from 'react-rnd';
-import { Plus, Trash2, Layers, ChevronUp, ChevronDown, Square, Copy, Clipboard } from 'lucide-react';
+import { Plus, Trash2, Layers, ChevronUp, ChevronDown, Square, Copy, Clipboard, Scissors } from 'lucide-react';
 import Toolbar from './Toolbar';
 import { generatePrintableHtml, downloadHtmlFile } from '../lib/HtmlGenerator';
 import { DocumentMetadata } from '../lib/documentTypes';
@@ -436,6 +436,11 @@ const CustomImage = Image.extend({
           }
           return { class: attributes.class }
         },
+      },
+      title: {
+        default: null,
+        parseHTML: () => null,
+        renderHTML: () => ({}),
       }
     }
   }
@@ -507,13 +512,14 @@ const MiniEditor = ({
 
 // --- BoxWithBorder: Rnd wrapper with border panel ---
 
-const BoxWithBorder = ({ box, activeTool, showGrid, updateBox, bringToFront, deleteBox, onFocus, onCopy }: {
+const BoxWithBorder = ({ box, activeTool, showGrid, updateBox, bringToFront, deleteBox, cutBox, onFocus, onCopy }: {
   box: CanvasBox;
   activeTool: 'select' | 'pen' | 'arrow';
   showGrid: boolean;
   updateBox: (id: string, props: Partial<CanvasBox>) => void;
   bringToFront: (id: string) => void;
   deleteBox: (id: string) => void;
+  cutBox: (id: string) => void;
   onFocus: (editor: TiptapEditor) => void;
   onCopy: (box: CanvasBox) => void;
 }) => {
@@ -559,6 +565,13 @@ const BoxWithBorder = ({ box, activeTool, showGrid, updateBox, bringToFront, del
           className="h-6 w-6 bg-emerald-500 text-white rounded flex items-center justify-center hover:bg-emerald-600 transition-all"
         >
           <Copy size={11} />
+        </button>
+        <button
+          onClick={() => cutBox(box.id)}
+          title="Recortar bloco"
+          className="h-6 w-6 bg-amber-500 text-white rounded flex items-center justify-center hover:bg-amber-600 transition-all"
+        >
+          <Scissors size={11} />
         </button>
 
         {/* Border button */}
@@ -617,6 +630,7 @@ interface PaperProps {
   isLast: boolean;
   showGrid: boolean;
   onCopyBox: (box: CanvasBox) => void;
+  onCutBox: (box: CanvasBox) => void;
   onPasteBox: () => void;
   hasClipboard: boolean;
   activeTool: 'select' | 'pen' | 'arrow';
@@ -643,6 +657,7 @@ const Paper = ({
   isLast,
   showGrid,
   onCopyBox,
+  onCutBox,
   onPasteBox,
   hasClipboard,
   activeTool,
@@ -681,9 +696,9 @@ const Paper = ({
     handleUpdate(next, paths);
   };
 
-  const deleteBox = (id: string) => {
+  const removeBox = (id: string, deleteUploadedImages: boolean) => {
     const box = boxes.find(b => b.id === id);
-    if (box?.content) {
+    if (deleteUploadedImages && box?.content) {
       // Extrai todas as URLs /uploads/* presentes no conteúdo do bloco
       const uploadUrls = [...box.content.matchAll(/src="(\/uploads\/[^"]+)"/g)].map(m => m[1]);
       uploadUrls.forEach(url => {
@@ -695,6 +710,15 @@ const Paper = ({
       });
     }
     handleUpdate(boxes.filter(b => b.id !== id), paths);
+  };
+
+  const deleteBox = (id: string) => removeBox(id, true);
+
+  const cutBox = (id: string) => {
+    const box = boxes.find(b => b.id === id);
+    if (!box) return;
+    onCutBox(box);
+    removeBox(id, false);
   };
 
   const bringToFront = (id: string) => {
@@ -884,6 +908,7 @@ const Paper = ({
               updateBox={updateBox}
               bringToFront={bringToFront}
               deleteBox={deleteBox}
+              cutBox={cutBox}
               onFocus={onFocus}
               onCopy={onCopyBox}
             />
@@ -937,15 +962,35 @@ const Editor: React.FC<EditorProps> = ({
   const [hasLocalClipboard, setHasLocalClipboard] = useState(false);
   const [pasteTarget, setPasteTarget] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [imageTooltip, setImageTooltip] = useState<{ path: string; left: number; top: number } | null>(null);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 2000);
   };
 
-  const handleCopyBox = (box: CanvasBox) => {
+  const handleImageMouseOver = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!(event.target instanceof HTMLImageElement)) return;
+    const imagePath = event.target.getAttribute('src');
+    if (!imagePath) return;
+
+    setImageTooltip({
+      path: imagePath,
+      left: Math.max(8, Math.min(event.clientX + 12, window.innerWidth - 520)),
+      top: Math.max(8, Math.min(event.clientY + 16, window.innerHeight - 72)),
+    });
+  };
+
+  const handleImageMouseOut = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!(event.target instanceof HTMLImageElement)) return;
+    if (event.relatedTarget instanceof Element && event.relatedTarget.closest('img')) return;
+    setImageTooltip(null);
+  };
+
+  const handleCopyBox = (box: CanvasBox, isCut = false) => {
     const jsonStr = JSON.stringify(box);
     const htmlContent = `<!-- HTML-STUDIO-BOX: ${jsonStr} -->${box.content}`;
+    const action = isCut ? 'recortado' : 'copiado';
 
     // Converte HTML em texto simples para a área de transferência do SO
     const tempDiv = document.createElement('div');
@@ -963,20 +1008,26 @@ const Editor: React.FC<EditorProps> = ({
 
       navigator.clipboard.write(data).then(() => {
         setHasLocalClipboard(true);
-        showToast('Bloco copiado para a área de transferência! Cole com Ctrl+V');
+        showToast(`Bloco ${action} para a área de transferência! Cole com Ctrl+V`);
       }).catch(err => {
         console.error('Falha ao usar Clipboard API:', err);
         setHasLocalClipboard(true);
         window.__localBoxClipboard = box;
-        showToast('Bloco copiado (interno)! Cole com Ctrl+V');
+        showToast(`Bloco ${action} (interno)! Cole com Ctrl+V`);
       });
     } catch (err) {
       console.error('Erro ao instanciar ClipboardItem:', err);
       // Fallback para navegadores sem suporte ou bloqueios
       setHasLocalClipboard(true);
       window.__localBoxClipboard = box;
-      showToast('Bloco copiado (interno)! Cole com Ctrl+V');
+      showToast(`Bloco ${action} (interno)! Cole com Ctrl+V`);
     }
+  };
+
+  const handleCutBox = (box: CanvasBox) => {
+    window.__localBoxClipboard = box;
+    setHasLocalClipboard(true);
+    handleCopyBox(box, true);
   };
 
   const insertBox = useCallback((pageIndex: number, boxToPaste: CanvasBox) => {
@@ -1277,7 +1328,12 @@ const Editor: React.FC<EditorProps> = ({
         </div>
       </div>
 
-      <div className="editor-workspace custom-scrollbar" onClick={handleWorkspaceClick}>
+      <div
+        className="editor-workspace custom-scrollbar"
+        onClick={handleWorkspaceClick}
+        onMouseOver={handleImageMouseOver}
+        onMouseOut={handleImageMouseOut}
+      >
         <div className="pages-container">
           {pages.map((content, idx) => {
             const isActive = currentPage === idx;
@@ -1307,6 +1363,7 @@ const Editor: React.FC<EditorProps> = ({
                 isLast={idx === pages.length - 1}
                 showGrid={showGrid}
                 onCopyBox={handleCopyBox}
+                onCutBox={handleCutBox}
                 onPasteBox={() => handlePasteBox(idx)}
                 onMouseEnter={() => setPasteTarget(idx)}
                 onPageClick={() => onPageChange(idx)}
@@ -1317,6 +1374,16 @@ const Editor: React.FC<EditorProps> = ({
           })}
         </div>
       </div>
+
+      {imageTooltip && (
+        <div
+          role="tooltip"
+          className="fixed z-[10000] max-w-[min(32rem,calc(100vw-1rem))] break-all rounded-md bg-slate-900 px-3 py-2 text-xs text-white shadow-xl pointer-events-none no-print"
+          style={{ left: imageTooltip.left, top: imageTooltip.top }}
+        >
+          {imageTooltip.path}
+        </div>
+      )}
 
       {/* Toast Notification */}
       {toastMsg && (

@@ -39,6 +39,7 @@ export async function POST(req: NextRequest) {
 
     // Extensão original do arquivo
     const originalExt = path.extname(file.name) || '.png';
+    const originalName = toCamelCase(path.basename(file.name, originalExt)) || 'imagem';
 
     // Prefixo camelCase: disciplina + assunto + titulo
     const parts = [disciplina, assunto, titulo].filter(Boolean);
@@ -53,7 +54,7 @@ export async function POST(req: NextRequest) {
     // Código único curto (6 caracteres hex)
     const uniqueCode = crypto.randomBytes(3).toString('hex');
 
-    const filename = `${prefix}-${uniqueCode}${originalExt}`;
+    const filename = `${prefix}-${originalName}-${uniqueCode}${originalExt}`;
 
     // Salva em public/uploads
     const uploadDir = path.join(process.cwd(), 'public', 'uploads');
